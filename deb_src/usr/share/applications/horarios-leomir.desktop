@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Horários Leomir
+GenericName=Horários de Aula
+Comment=Grade minimalista e colorida com avisos e sincronização Android
+Exec=/usr/bin/horarios-leomir
+Icon=horarios-leomir
+Terminal=false
+Categories=Education;Office;Utility;
+StartupNotify=true

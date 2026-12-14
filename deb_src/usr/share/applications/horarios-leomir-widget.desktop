@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Horários Leomir (Widget)
+Comment=Widget redimensionável das aulas do dia na área de trabalho
+Exec=/usr/bin/horarios-leomir --widget
+Icon=horarios-leomir
+Terminal=false
+Categories=Education;Utility;
+StartupNotify=true

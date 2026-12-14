@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Horários • Prof. Leomir</title>
+  <meta name="theme-color" content="#0F172A">
+  <style>
+    :root {
+      --bg: #0B1120;
+      --surface: #131C31;
+      --surface-2: #1B2742;
+      --border: rgba(255,255,255,0.08);
+      --text: #F8FAFC;
+      --muted: #94A3B8;
+      --accent: #38BDF8;
+      --radius: 18px;
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #F4F6FB;
+        --surface: #FFFFFF;
+        --surface-2: #EEF2F9;
+        --border: rgba(15,23,42,0.08);
+        --text: #0F172A;
+        --muted: #64748B;
+        --accent: #0284C7;
+      }
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 20px 16px 48px;
+      line-height: 1.4;
+    }
+    .wrap { max-width: 1120px; margin: 0 auto; }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      margin-bottom: 22px;
+    }
+    .brand h1 { font-size: 1.45rem; font-weight: 800; letter-spacing: -0.02em; }
+    .brand p { font-size: 0.88rem; color: var(--muted); margin-top: 2px; }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    .btn {
+      display: inline-flex; align-items: center; gap: 7px;
+      padding: 9px 14px; border-radius: 999px;
+      font-size: 0.82rem; font-weight: 600; text-decoration: none;
+      background: var(--surface); color: var(--text);
+      border: 1px solid var(--border); cursor: pointer;
+      transition: transform 0.15s ease, opacity 0.15s ease;
+    }
+    .btn:hover { transform: translateY(-1px); opacity: 0.92; }
+    .btn.primary { background: linear-gradient(135deg, #2563EB, #0EA5E9); color: #fff; border: none; }
+
+    .hero {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 14px;
+      margin-bottom: 22px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px;
+      position: relative;
+      overflow: hidden;
+    }
+    .card-label {
+      font-size: 0.72rem; font-weight: 700; text-transform: uppercase;
+      letter-spacing: 0.08em; color: var(--muted); margin-bottom: 8px;
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .now-title { font-size: 1.5rem; font-weight: 800; letter-spacing: -0.02em; }
+    .now-meta { font-size: 0.9rem; color: var(--muted); margin-top: 3px; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 3px 10px; border-radius: 999px; font-size: 0.74rem; font-weight: 700;
+      color: #fff;
+    }
+    .progress-track {
+      height: 6px; border-radius: 999px; background: var(--surface-2);
+      margin-top: 14px; overflow: hidden;
+    }
+    .progress-fill { height: 100%; border-radius: 999px; transition: width 0.5s ease; }
+
+    .week-grid {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 12px;
+    }
+    @media (max-width: 860px) {
+      .week-grid { grid-template-columns: 1fr; }
+    }
+    .day-col {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .day-col.today {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 1px var(--accent) inset;
+    }
+    .day-head {
+      display: flex; align-items: center; justify-content: space-between;
+      padding-bottom: 8px; border-bottom: 1px solid var(--border);
+    }
+    .day-name { font-weight: 800; font-size: 0.95rem; }
+    .today-badge {
+      font-size: 0.68rem; font-weight: 800; text-transform: uppercase;
+      background: var(--accent); color: #fff; padding: 2px 8px; border-radius: 999px;
+    }
+    .shift-sep {
+      font-size: 0.68rem; font-weight: 700; text-transform: uppercase;
+      letter-spacing: 0.08em; color: var(--muted); margin-top: 6px;
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    }
+    .school-badge {
+      display: inline-flex; align-items: center; gap: 5px;
+      background: #fff; color: #0F172A; padding: 2px 7px; border-radius: 999px;
+      font-size: 0.64rem; font-weight: 800; letter-spacing: 0.02em;
+    }
+    .school-badge img { height: 15px; width: auto; display: block; object-fit: contain; }
+    .lesson {
+      border-radius: 12px;
+      padding: 10px 12px;
+      color: #fff;
+      position: relative;
+      transition: transform 0.15s ease, opacity 0.2s ease;
+      min-height: 58px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+    }
+    .lesson.two-p { min-height: 116px; }
+    .lesson.break-row { min-height: 38px; padding: 6px 10px; opacity: 0.82; }
+    .lesson.full-shift { flex: 1; min-height: 220px; }
+    .lesson.past { opacity: 0.48; }
+    .lesson.active { outline: 2px solid #fff; box-shadow: 0 6px 20px rgba(0,0,0,0.28); transform: scale(1.015); }
+    .lesson-top { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; }
+    .lesson-title { font-weight: 800; font-size: 0.96rem; }
+    .lesson-sub { font-size: 0.76rem; font-weight: 700; opacity: 0.9; background: rgba(0,0,0,0.2); padding: 1px 7px; border-radius: 999px; }
+    .lesson-time { font-size: 0.78rem; opacity: 0.92; margin-top: 3px; font-variant-numeric: tabular-nums; }
+    .free-slot {
+      font-size: 0.8rem; color: var(--muted); background: var(--surface-2);
+      border-radius: 10px; padding: 10px 12px; text-align: center;
+    }
+    footer {
+      margin-top: 24px; text-align: center; font-size: 0.78rem; color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="brand">
+        <h1 id="pageTitle">Horários • Prof. Leomir</h1>
+        <p id="clockLine">Carregando...</p>
+      </div>
+      <div class="actions">
+        <a class="btn primary" href="HorariosLeomir.apk" download>📱 Baixar APK Android</a>
+        <a class="btn" href="horarios-leomir_1.0.0_all.deb" download>💻 Baixar .deb (Linux)</a>
+        <button class="btn" onclick="loadSchedule(true)">↻ Atualizar</button>
+      </div>
+    </header>
+
+    <section class="hero">
+      <div class="card" id="nowCard">
+        <div class="card-label"><span>Agora</span><span id="nowBadge"></span></div>
+        <div class="now-title" id="nowTitle">—</div>
+        <div class="now-meta" id="nowMeta">Carregando horários...</div>
+        <div class="progress-track"><div class="progress-fill" id="nowProgress" style="width:0%"></div></div>
+      </div>
+      <div class="card" id="nextCard">
+        <div class="card-label"><span>Próxima Aula</span><span id="nextBadge"></span></div>
+        <div class="now-title" id="nextTitle">—</div>
+        <div class="now-meta" id="nextMeta">—</div>
+      </div>
+    </section>
+
+    <section class="week-grid" id="weekGrid"></section>
+
+    <footer id="footerNote">Sincronizado via leomir.com.br/horarios/horarios.json</footer>
+  </div>
+
+  <script>
+    const DAYS = [
+      { id: 1, name: "Segunda", short: "SEG" },
+      { id: 2, name: "Terça", short: "TER" },
+      { id: 3, name: "Quarta", short: "QUA" },
+      { id: 4, name: "Quinta", short: "QUI" },
+      { id: 5, name: "Sexta", short: "SEX" }
+    ];
+    let schedule = null;
+
+    function toMin(hhmm) {
+      const [h, m] = hhmm.split(':').map(Number);
+      return h * 60 + m;
+    }
+
+    async function loadSchedule(bust = false) {
+      const url = 'horarios.json' + (bust ? '?t=' + Date.now() : '');
+      const res = await fetch(url, { cache: 'no-store' });
+      schedule = await res.json();
+      document.getElementById('pageTitle').textContent = schedule.title || 'Horários • Prof. Leomir';
+      render();
+    }
+
+    function render() {
+      if (!schedule) return;
+      const now = new Date();
+      const jsDay = now.getDay(); // 0=Dom, 1=Seg..5=Sex, 6=Sab
+      const curMin = now.getHours() * 60 + now.getMinutes();
+      const timeStr = now.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+      const dateStr = now.toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: 'long' });
+      document.getElementById('clockLine').textContent = `${dateStr.charAt(0).toUpperCase() + dateStr.slice(1)} • ${timeStr}`;
+
+      const todayClasses = schedule.classes
+        .filter(c => c.day === jsDay)
+        .sort((a, b) => toMin(a.start) - toMin(b.start));
+
+      const current = todayClasses.find(c => curMin >= toMin(c.start) && curMin < toMin(c.end));
+      const next = todayClasses.find(c => toMin(c.start) > curMin);
+
+      const nowTitle = document.getElementById('nowTitle');
+      const nowMeta = document.getElementById('nowMeta');
+      const nowBadge = document.getElementById('nowBadge');
+      const nowProgress = document.getElementById('nowProgress');
+
+      if (current) {
+        const startM = toMin(current.start), endM = toMin(current.end);
+        const pct = Math.min(100, Math.max(0, ((curMin - startM) / (endM - startM)) * 100));
+        const rem = endM - curMin;
+        nowTitle.textContent = current.title + (current.subtitle ? ` • ${current.subtitle}` : '');
+        nowMeta.textContent = `${current.start} – ${current.end} • faltam ${rem} min`;
+        nowBadge.innerHTML = `<span class="pill" style="background:${current.color}">EM AULA</span>`;
+        nowProgress.style.width = pct + '%';
+        nowProgress.style.background = current.color;
+      } else {
+        nowTitle.textContent = jsDay >= 1 && jsDay <= 5 ? 'Intervalo / Livre' : 'Fim de semana';
+        nowMeta.textContent = todayClasses.length ? 'Sem aula neste momento' : 'Nenhuma aula agendada hoje';
+        nowBadge.innerHTML = '';
+        nowProgress.style.width = '0%';
+      }
+
+      const nextTitle = document.getElementById('nextTitle');
+      const nextMeta = document.getElementById('nextMeta');
+      const nextBadge = document.getElementById('nextBadge');
+      if (next) {
+        const diff = toMin(next.start) - curMin;
+        const hrs = Math.floor(diff / 60), mins = diff % 60;
+        const inStr = hrs > 0 ? `em ${hrs}h ${mins}min` : `em ${mins} min`;
+        nextTitle.textContent = next.title + (next.subtitle ? ` • ${next.subtitle}` : '');
+        nextMeta.textContent = `${next.start} – ${next.end} • começa ${inStr}`;
+        nextBadge.innerHTML = `<span class="pill" style="background:${next.color}">${next.start}</span>`;
+      } else {
+        nextTitle.textContent = 'Dia concluído ✨';
+        nextMeta.textContent = 'Sem mais aulas hoje';
+        nextBadge.innerHTML = '';
+      }
+
+      const grid = document.getElementById('weekGrid');
+      grid.innerHTML = '';
+      for (const d of DAYS) {
+        const col = document.createElement('div');
+        col.className = 'day-col' + (d.id === jsDay ? ' today' : '');
+        const dayItems = schedule.classes.filter(c => c.day === d.id).sort((a, b) => toMin(a.start) - toMin(b.start));
+        const manha = dayItems.filter(c => c.shift === 'manha');
+        const tarde = dayItems.filter(c => c.shift === 'tarde');
+
+        const schoolInfo = (items) => {
+          const s = (items.find(x => x.school) || {}).school;
+          if (s === 'amado') return { name: 'Amado', img: '<span class="school-badge" style="padding:2px 4px"><img src="logo_amado.jpg" alt="Amado"></span>' };
+          if (s === 'belarmino') return { name: 'Belarmino', img: '<span class="school-badge" style="padding:2px 4px"><img src="logo_belarmino.png" alt="Belarmino"></span>' };
+          return { name: '', img: '' };
+        };
+        const mInfo = schoolInfo(manha);
+        const tInfo = schoolInfo(tarde);
+
+        let html = `<div class="day-head"><span class="day-name">${d.name}</span>${d.id === jsDay ? '<span class="today-badge">Hoje</span>' : ''}</div>`;
+        html += `<div class="shift-sep"><span>Manhã${mInfo.name ? ' • ' + mInfo.name : ''}</span>${mInfo.img}</div>`;
+        html += manha.length ? manha.map(c => renderLesson(c, d.id === jsDay, curMin, manha.length)).join('') : `<div class="free-slot">Manhã livre</div>`;
+        html += `<div class="shift-sep"><span>Tarde${tInfo.name ? ' • ' + tInfo.name : ''}</span>${tInfo.img}</div>`;
+        html += tarde.length ? tarde.map(c => renderLesson(c, d.id === jsDay, curMin, tarde.length)).join('') : `<div class="free-slot">Tarde livre ✨</div>`;
+
+        col.innerHTML = html;
+        grid.appendChild(col);
+      }
+
+      if (schedule.updatedAt) {
+        document.getElementById('footerNote').textContent = `Atualizado em ${new Date(schedule.updatedAt).toLocaleString('pt-BR')} • Aviso ${schedule.alertMinutesBefore || 5} min antes`;
+      }
+    }
+
+    function renderLesson(c, isToday, curMin, shiftCount = 1) {
+      const s = toMin(c.start), e = toMin(c.end);
+      const is2P = ((c.subtitle || '').toUpperCase().includes('2P')) || (Number(c.periods) >= 2);
+      const isFullShift = (shiftCount === 1) && ((e - s) >= 180);
+      const cls = (c.isBreak ? ' break-row' : '')
+        + (isFullShift ? ' full-shift' : (is2P ? ' two-p' : ''))
+        + (isToday ? (curMin >= s && curMin < e ? ' active' : (curMin >= e ? ' past' : '')) : '');
+      return `
+        <div class="lesson${cls}" style="background:${c.color}">
+          <div class="lesson-top">
+            <span class="lesson-title">${c.title}</span>
+            ${c.subtitle ? `<span class="lesson-sub">${c.subtitle}</span>` : ''}
+          </div>
+          <div class="lesson-time">${c.start} – ${c.end}</div>
+        </div>
+      `;
+    }
+
+    loadSchedule();
+    setInterval(render, 30000);
+  </script>
+</body>
+</html>

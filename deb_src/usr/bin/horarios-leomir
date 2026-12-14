@@ -1,0 +1,871 @@
+#!/usr/bin/env python3
+"""
+Horários Leomir — App Desktop GTK3 minimalista, elegante e colorido para Linux (Acer).
+- Visualiza a grade semanal e a aula atual/próxima ao vivo
+- Modo Widget compacto (pode ficar sempre visível no canto da tela)
+- Editor visual de aulas (clique em qualquer aula para editar ou adicione novas)
+- Salva em Site Leomir/horarios/horarios.json e sincroniza automaticamente com leomir.com.br
+- Notificações nativas + beep suave 5 minutos antes de cada aula
+"""
+
+import datetime
+import json
+import os
+import sys
+import shutil
+import subprocess
+import threading
+import uuid
+from pathlib import Path
+
+import gi
+gi.require_version("Gdk", "3.0")
+gi.require_version("GdkPixbuf", "2.0")
+gi.require_version("Gtk", "3.0")
+gi.require_version("Notify", "0.7")
+from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Notify
+
+APP_NAME = "Horários Leomir"
+SITE_DIR = Path.home() / "Documentos" / "Site Leomir"
+LOCAL_JSON = SITE_DIR / "horarios" / "horarios.json"
+FALLBACK_JSON = Path("/usr/share/horarios-leomir/horarios_default.json")
+USER_FALLBACK_JSON = Path.home() / ".config" / "horarios-leomir" / "horarios.json"
+BEEP_WAV = Path("/usr/share/horarios-leomir/aula_beep.wav")
+PUBLICAR_SH = SITE_DIR / "publicar.sh"
+AUTOSTART_FILE = Path.home() / ".config" / "autostart" / "horarios-leomir.desktop"
+DESKTOP_SRC = Path("/usr/share/applications/horarios-leomir.desktop")
+
+DAYS = [
+    (1, "Segunda", "SEG"),
+    (2, "Terça", "TER"),
+    (3, "Quarta", "QUA"),
+    (4, "Quinta", "QUI"),
+    (5, "Sexta", "SEX"),
+]
+
+PALETTE = [
+    ("#D92626", "Vermelho"),
+    ("#F4511E", "Laranja"),
+    ("#0B8043", "Verde"),
+    ("#3F51B5", "Índigo"),
+    ("#039BE5", "Azul"),
+    ("#33B679", "Menta"),
+    ("#8E24AA", "Roxo"),
+    ("#E67C73", "Coral"),
+    ("#D50000", "Rubi"),
+    ("#00897B", "Turquesa"),
+]
+
+CSS = b"""
+window {
+    background-color: #0B1120;
+    color: #F8FAFC;
+}
+headerbar, headerbar:backdrop {
+    background-image: none;
+    background-color: #0B1120;
+    color: #F8FAFC;
+    border-bottom: 1px solid rgba(255,255,255,0.08);
+    box-shadow: none;
+    min-height: 36px;
+}
+headerbar .title {
+    color: #F8FAFC;
+    font-weight: 700;
+}
+headerbar button.titlebutton {
+    color: #CBD5E1;
+}
+.header-bar {
+    background-color: #0F172A;
+    border-bottom: 1px solid rgba(255,255,255,0.08);
+    padding: 8px 14px;
+}
+.app-title {
+    font-size: 17px;
+    font-weight: 800;
+    color: #F8FAFC;
+}
+.sub-text {
+    font-size: 11px;
+    color: #94A3B8;
+}
+.pill-btn {
+    background-image: none;
+    background-color: #1E293B;
+    color: #F8FAFC;
+    border: 1px solid rgba(255,255,255,0.10);
+    border-radius: 18px;
+    padding: 6px 13px;
+    font-size: 12px;
+    font-weight: 700;
+}
+.pill-btn:hover {
+    background-color: #293852;
+}
+.pill-primary {
+    background-image: none;
+    background-color: #2563EB;
+    color: #FFFFFF;
+    border: none;
+    border-radius: 18px;
+    padding: 6px 15px;
+    font-size: 12px;
+    font-weight: 800;
+}
+.pill-primary:hover {
+    background-color: #1D4ED8;
+}
+.card {
+    background-color: #131C31;
+    border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 16px;
+    padding: 12px 14px;
+}
+.card-today {
+    background-color: #16223C;
+    border: 1.5px solid #38BDF8;
+    border-radius: 16px;
+    padding: 12px 10px;
+}
+.day-title {
+    font-size: 13px;
+    font-weight: 800;
+    color: #E2E8F0;
+}
+.day-today {
+    font-size: 13px;
+    font-weight: 800;
+    color: #38BDF8;
+}
+.shift-lbl {
+    font-size: 10px;
+    font-weight: 800;
+    color: #64748B;
+    margin-top: 6px;
+    margin-bottom: 2px;
+}
+.hero-label {
+    font-size: 10px;
+    font-weight: 800;
+    color: #94A3B8;
+}
+.hero-title {
+    font-size: 18px;
+    font-weight: 800;
+    color: #FFFFFF;
+}
+.hero-meta {
+    font-size: 12px;
+    color: #CBD5E1;
+}
+.free-box {
+    background-color: #1B2742;
+    border-radius: 10px;
+    padding: 8px;
+    color: #64748B;
+    font-size: 11px;
+}
+.status-bar {
+    background-color: #0F172A;
+    border-top: 1px solid rgba(255,255,255,0.08);
+    padding: 6px 14px;
+    font-size: 11px;
+    color: #94A3B8;
+}
+"""
+
+
+def to_minutes(hhmm: str) -> int:
+    try:
+        h, m = hhmm.strip().split(":")
+        return int(h) * 60 + int(m)
+    except Exception:
+        return 0
+
+
+def active_json_path() -> Path:
+    if LOCAL_JSON.parent.exists():
+        return LOCAL_JSON
+    USER_FALLBACK_JSON.parent.mkdir(parents=True, exist_ok=True)
+    return USER_FALLBACK_JSON
+
+
+def load_schedule() -> dict:
+    p = active_json_path()
+    if p.exists():
+        try:
+            return json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    if FALLBACK_JSON.exists():
+        return json.loads(FALLBACK_JSON.read_text(encoding="utf-8"))
+    return {
+        "version": 1,
+        "updatedAt": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+        "title": APP_NAME,
+        "alertMinutesBefore": 5,
+        "syncUrl": "https://leomir.com.br/horarios/horarios.json",
+        "classes": [],
+    }
+
+
+def save_schedule(data: dict) -> Path:
+    data["updatedAt"] = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+    p = active_json_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return p
+
+
+def play_beep():
+    wav = BEEP_WAV if BEEP_WAV.exists() else (SITE_DIR / "horarios" / "apk_src" / "app" / "src" / "main" / "res" / "raw" / "aula_beep.wav")
+    if wav.exists():
+        subprocess.Popen(["aplay", "-q", str(wav)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def make_lesson_button(lesson: dict, active: bool, past: bool, compact: bool, on_click):
+    btn = Gtk.Button()
+    btn.set_relief(Gtk.ReliefStyle.NONE)
+
+    css_id = f"lesson_{uuid.uuid4().hex[:8]}"
+    btn.set_name(css_id)
+    color = lesson.get("color", "#2563EB")
+    border = "2px solid #FFFFFF" if active else "none"
+    opacity = "0.52" if past else "1.0"
+    pad = "6px 8px" if compact else "8px 10px"
+    is_break = bool(lesson.get("isBreak"))
+    sub_upper = (lesson.get("subtitle") or "").upper()
+    is_two_periods = ("2P" in sub_upper) or (int(lesson.get("periods", 1) or 1) >= 2)
+    if is_break:
+        min_h = "32px" if compact else "38px"
+    elif is_two_periods:
+        min_h = "96px" if compact else "116px"
+    else:
+        min_h = "48px" if compact else "58px"
+    provider = Gtk.CssProvider()
+    provider.load_from_data(f"""
+        #{css_id} {{
+            background-image: none;
+            background-color: {color};
+            color: #FFFFFF;
+            border-radius: 11px;
+            border: {border};
+            opacity: {opacity};
+            padding: {pad};
+            min-height: {min_h};
+        }}
+        #{css_id}:hover {{
+            opacity: 0.92;
+        }}
+    """.encode("utf-8"))
+    btn.get_style_context().add_provider(provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+    box.set_valign(Gtk.Align.CENTER)
+    top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+
+    lbl_title = Gtk.Label(label=lesson.get("title", "Aula"), xalign=0)
+    lbl_title.set_markup(f"<b>{GLib.markup_escape_text(lesson.get('title', 'Aula'))}</b>")
+    top.pack_start(lbl_title, True, True, 0)
+
+    sub = lesson.get("subtitle", "")
+    if sub:
+        lbl_sub = Gtk.Label(label=sub, xalign=1)
+        lbl_sub.set_markup(f"<small>{GLib.markup_escape_text(sub)}</small>")
+        top.pack_end(lbl_sub, False, False, 0)
+
+    box.pack_start(top, False, False, 0)
+
+    time_txt = f"{lesson.get('start', '')} – {lesson.get('end', '')}"
+    lbl_time = Gtk.Label(xalign=0)
+    lbl_time.set_markup(f"<small>{GLib.markup_escape_text(time_txt)}</small>")
+    box.pack_start(lbl_time, False, False, 0)
+
+    btn.add(box)
+    if on_click:
+        btn.connect("clicked", lambda *_: on_click(lesson))
+    return btn
+
+
+class LessonDialog(Gtk.Dialog):
+    def __init__(self, parent, lesson=None):
+        is_new = lesson is None
+        super().__init__(
+            title="Nova Aula" if is_new else "Editar Aula",
+            transient_for=parent,
+            flags=Gtk.DialogFlags.MODAL,
+        )
+        self.set_default_size(380, -1)
+        self.delete_requested = False
+
+        if not is_new:
+            btn_del = self.add_button("Excluir", Gtk.ResponseType.REJECT)
+            btn_del.get_style_context().add_class("destructive-action")
+        self.add_button("Cancelar", Gtk.ResponseType.CANCEL)
+        btn_ok = self.add_button("Salvar", Gtk.ResponseType.OK)
+        btn_ok.get_style_context().add_class("suggested-action")
+
+        area = self.get_content_area()
+        area.set_border_width(14)
+        grid = Gtk.Grid(column_spacing=10, row_spacing=10)
+        area.add(grid)
+
+        self.entry_title = Gtk.Entry(text="" if is_new else lesson.get("title", ""))
+        self.entry_title.set_placeholder_text("Ex.: 9° Ano, 2° 23, 6° 07")
+
+        self.entry_sub = Gtk.Entry(text="" if is_new else lesson.get("subtitle", ""))
+        self.entry_sub.set_placeholder_text("Ex.: Sala 25, 2P, 1° P")
+
+        self.combo_day = Gtk.ComboBoxText()
+        for d_id, d_name, _ in DAYS:
+            self.combo_day.append(str(d_id), d_name)
+        self.combo_day.set_active_id(str(1 if is_new else lesson.get("day", 1)))
+
+        self.combo_shift = Gtk.ComboBoxText()
+        self.combo_shift.append("manha", "Manhã")
+        self.combo_shift.append("tarde", "Tarde")
+        self.combo_shift.set_active_id("manha" if is_new else lesson.get("shift", "manha"))
+
+        self.entry_start = Gtk.Entry(text="08:00" if is_new else lesson.get("start", "08:00"))
+        self.entry_end = Gtk.Entry(text="08:55" if is_new else lesson.get("end", "08:55"))
+
+        self.spin_periods = Gtk.SpinButton.new_with_range(1, 4, 1)
+        self.spin_periods.set_value(1 if is_new else lesson.get("periods", 1))
+
+        self.selected_color = "#2563EB" if is_new else lesson.get("color", "#2563EB")
+        self.color_btn = Gtk.ColorButton()
+        rgba = Gdk.RGBA()
+        rgba.parse(self.selected_color)
+        self.color_btn.set_rgba(rgba)
+
+        # Quick palette swatches
+        swatch_box = Gtk.Box(spacing=4)
+        for hex_c, _name in PALETTE:
+            b = Gtk.Button(label=" ")
+            b.set_size_request(24, 24)
+            cid = f"sw_{uuid.uuid4().hex[:6]}"
+            b.set_name(cid)
+            p = Gtk.CssProvider()
+            p.load_from_data(f"#{cid} {{ background-image:none; background-color:{hex_c}; border-radius:12px; min-width:22px; min-height:22px; padding:0; }}".encode())
+            b.get_style_context().add_provider(p, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+            b.connect("clicked", self._pick_hex, hex_c)
+            swatch_box.pack_start(b, False, False, 0)
+
+        rows = [
+            ("Turma / Título:", self.entry_title),
+            ("Sala / Obs.:", self.entry_sub),
+            ("Dia:", self.combo_day),
+            ("Turno:", self.combo_shift),
+            ("Início (HH:MM):", self.entry_start),
+            ("Fim (HH:MM):", self.entry_end),
+            ("Períodos:", self.spin_periods),
+            ("Cor:", self.color_btn),
+            ("Cores rápidas:", swatch_box),
+        ]
+        for idx, (lbl, widget) in enumerate(rows):
+            l = Gtk.Label(label=lbl, xalign=0)
+            grid.attach(l, 0, idx, 1, 1)
+            grid.attach(widget, 1, idx, 1, 1)
+
+        self.orig_school = "" if is_new else lesson.get("school", "")
+        self.orig_is_break = False if is_new else bool(lesson.get("isBreak", False))
+        self.show_all()
+
+    def _pick_hex(self, _btn, hex_c):
+        rgba = Gdk.RGBA()
+        rgba.parse(hex_c)
+        self.color_btn.set_rgba(rgba)
+
+    def get_lesson(self, existing_id=None) -> dict:
+        rgba = self.color_btn.get_rgba()
+        hex_color = "#{:02X}{:02X}{:02X}".format(
+            int(round(rgba.red * 255)),
+            int(round(rgba.green * 255)),
+            int(round(rgba.blue * 255)),
+        )
+        res = {
+            "id": existing_id or f"c-{uuid.uuid4().hex[:6]}",
+            "day": int(self.combo_day.get_active_id() or "1"),
+            "shift": self.combo_shift.get_active_id() or "manha",
+            "start": self.entry_start.get_text().strip() or "08:00",
+            "end": self.entry_end.get_text().strip() or "08:55",
+            "title": self.entry_title.get_text().strip() or "Aula",
+            "subtitle": self.entry_sub.get_text().strip(),
+            "periods": int(self.spin_periods.get_value()),
+            "color": hex_color,
+        }
+        if self.orig_school:
+            res["school"] = self.orig_school
+        if self.orig_is_break:
+            res["isBreak"] = True
+        return res
+
+
+class HorariosWindow(Gtk.Window):
+    def __init__(self, start_widget: bool = False):
+        super().__init__(title=APP_NAME)
+        settings = Gtk.Settings.get_default()
+        if settings is not None:
+            settings.set_property("gtk-application-prefer-dark-theme", True)
+        hb = Gtk.HeaderBar()
+        hb.set_show_close_button(True)
+        hb.props.title = APP_NAME
+        self.set_titlebar(hb)
+        self.set_default_size(1060, 680)
+        self.set_resizable(True)
+        self.set_position(Gtk.WindowPosition.CENTER)
+
+        self.schedule = load_schedule()
+        self.widget_mode = False
+        self.always_on_top = False
+        self.desktop_pinned = False
+        self.alerts_enabled = True
+        self.notified_keys = set()
+        self.syncing = False
+        self._geom_file = Path.home() / ".config" / "horarios-leomir" / "widget_geom.json"
+        self._last_w_wide = False
+
+        Notify.init(APP_NAME)
+
+        provider = Gtk.CssProvider()
+        provider.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_screen(
+            Gdk.Screen.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+        )
+
+        self.outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.add(self.outer)
+
+        # Header bar
+        self.header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.header.get_style_context().add_class("header-bar")
+        self.outer.pack_start(self.header, False, False, 0)
+
+        title_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        self.lbl_title = Gtk.Label(label="Horários • Prof. Leomir", xalign=0)
+        self.lbl_title.get_style_context().add_class("app-title")
+        self.lbl_clock = Gtk.Label(label="", xalign=0)
+        self.lbl_clock.get_style_context().add_class("sub-text")
+        title_box.pack_start(self.lbl_title, False, False, 0)
+        title_box.pack_start(self.lbl_clock, False, False, 0)
+        self.header.pack_start(title_box, True, True, 0)
+
+        self.btn_mode = self._pill("🧩 Modo Widget", self.toggle_widget_mode)
+        self.btn_desk = self._pill("🖥 Desktop", self.toggle_desktop_pin)
+        self.btn_top = self._pill("📌 Fixar Topo", self.toggle_on_top)
+        self.btn_beep = self._pill("🔔 Testar", self.test_beep)
+        self.btn_add = self._pill("+ Nova Aula", self.add_lesson)
+        self.btn_sync = self._pill("☁ Salvar & Sincronizar", self.sync_now, primary=True)
+
+        for b in (self.btn_mode, self.btn_desk, self.btn_top, self.btn_beep, self.btn_add, self.btn_sync):
+            self.header.pack_start(b, False, False, 0)
+
+        # Body container
+        self.scroll = Gtk.ScrolledWindow()
+        self.scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+        self.body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        self.body.set_border_width(14)
+        self.scroll.add(self.body)
+        self.outer.pack_start(self.scroll, True, True, 0)
+
+        # Status bar
+        self.status_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        self.status_box.get_style_context().add_class("status-bar")
+        self.lbl_status = Gtk.Label(label=f"Arquivo: {active_json_path()}", xalign=0)
+        self.status_box.pack_start(self.lbl_status, True, True, 0)
+
+        self.chk_alerts = Gtk.CheckButton(label="Avisos 5 min antes no Acer")
+        self.chk_alerts.set_active(True)
+        self.chk_alerts.connect("toggled", lambda w: setattr(self, "alerts_enabled", w.get_active()))
+        self.status_box.pack_end(self.chk_alerts, False, False, 0)
+
+        self.chk_auto = Gtk.CheckButton(label="Iniciar com o Acer")
+        self.chk_auto.set_active(AUTOSTART_FILE.exists())
+        self.chk_auto.connect("toggled", self.toggle_autostart)
+        self.status_box.pack_end(self.chk_auto, False, False, 0)
+
+        self.outer.pack_end(self.status_box, False, False, 0)
+
+        self.render_body()
+        GLib.timeout_add_seconds(15, self.on_tick)
+        self.connect("configure-event", self._on_configure)
+        self.connect("destroy", Gtk.main_quit)
+        self.show_all()
+        self.btn_desk.hide()
+        if start_widget:
+            self.toggle_widget_mode()
+
+    def _pill(self, label, cb, primary=False):
+        b = Gtk.Button(label=label)
+        b.get_style_context().add_class("pill-primary" if primary else "pill-btn")
+        b.connect("clicked", lambda *_: cb())
+        return b
+
+    def _load_widget_geom(self):
+        try:
+            if self._geom_file.exists():
+                return json.loads(self._geom_file.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+        return {"w": 460, "h": 540}
+
+    def _on_configure(self, _win, event):
+        if self.widget_mode:
+            try:
+                x, y = self.get_position()
+                self._geom_file.parent.mkdir(parents=True, exist_ok=True)
+                self._geom_file.write_text(
+                    json.dumps({"x": x, "y": y, "w": event.width, "h": event.height}),
+                    encoding="utf-8",
+                )
+            except Exception:
+                pass
+            is_wide = event.width >= 500
+            if is_wide != self._last_w_wide:
+                self._last_w_wide = is_wide
+                GLib.idle_add(self.render_body)
+        return False
+
+    def toggle_widget_mode(self):
+        self.widget_mode = not self.widget_mode
+        if self.widget_mode:
+            self.btn_mode.set_label("📅 Semana")
+            self.btn_desk.show()
+            self.btn_beep.hide()
+            self.btn_add.hide()
+            self.btn_sync.hide()
+            self.status_box.hide()
+            geom = self._load_widget_geom()
+            w = max(280, int(geom.get("w", 460)))
+            h = max(260, int(geom.get("h", 540)))
+            self._last_w_wide = w >= 500
+            self.set_size_request(260, 240)
+            self.resize(w, h)
+            if "x" in geom and "y" in geom:
+                self.move(int(geom["x"]), int(geom["y"]))
+        else:
+            if self.desktop_pinned:
+                self.toggle_desktop_pin()
+            self.btn_mode.set_label("🧩 Modo Widget")
+            self.btn_desk.hide()
+            self.btn_beep.show()
+            self.btn_add.show()
+            self.btn_sync.show()
+            self.status_box.show()
+            self.set_size_request(-1, -1)
+            self.resize(1060, 680)
+        self.render_body()
+
+    def toggle_desktop_pin(self):
+        self.desktop_pinned = not self.desktop_pinned
+        if self.desktop_pinned:
+            if self.always_on_top:
+                self.toggle_on_top()
+            self.stick()
+            self.set_keep_below(True)
+            self.set_skip_taskbar_hint(True)
+            self.btn_desk.set_label("🖥 Fixo ✓")
+        else:
+            self.unstick()
+            self.set_keep_below(False)
+            self.set_skip_taskbar_hint(False)
+            self.btn_desk.set_label("🖥 Desktop")
+
+    def toggle_on_top(self):
+        self.always_on_top = not self.always_on_top
+        self.set_keep_above(self.always_on_top)
+        self.btn_top.set_label("📌 Fixado ✓" if self.always_on_top else "📌 Fixar Topo")
+
+    def toggle_autostart(self, widget):
+        if widget.get_active():
+            AUTOSTART_FILE.parent.mkdir(parents=True, exist_ok=True)
+            if DESKTOP_SRC.exists():
+                shutil.copy2(DESKTOP_SRC, AUTOSTART_FILE)
+            else:
+                AUTOSTART_FILE.write_text(
+                    "[Desktop Entry]\nType=Application\nName=Horários Leomir\nExec=/usr/bin/horarios-leomir\n",
+                    encoding="utf-8",
+                )
+        else:
+            if AUTOSTART_FILE.exists():
+                AUTOSTART_FILE.unlink()
+
+    def test_beep(self):
+        play_beep()
+        n = Notify.Notification.new(
+            "Aula em 5 min • Teste de Aviso",
+            "Beep e notificação do Acer funcionando perfeitamente!",
+            "horarios-leomir",
+        )
+        n.show()
+
+    def add_lesson(self):
+        dlg = LessonDialog(self, None)
+        resp = dlg.run()
+        if resp == Gtk.ResponseType.OK:
+            self.schedule.setdefault("classes", []).append(dlg.get_lesson())
+            save_schedule(self.schedule)
+            self.lbl_status.set_text("Aula adicionada localmente — clique em 'Salvar & Sincronizar' para enviar ao Android.")
+            self.render_body()
+        dlg.destroy()
+
+    def edit_lesson(self, lesson: dict):
+        dlg = LessonDialog(self, lesson)
+        resp = dlg.run()
+        if resp == Gtk.ResponseType.OK:
+            updated = dlg.get_lesson(existing_id=lesson.get("id"))
+            classes = self.schedule.get("classes", [])
+            for i, c in enumerate(classes):
+                if c.get("id") == lesson.get("id"):
+                    classes[i] = updated
+                    break
+            save_schedule(self.schedule)
+            self.lbl_status.set_text("Alteração salva localmente — clique em 'Salvar & Sincronizar' para atualizar o Android.")
+            self.render_body()
+        elif resp == Gtk.ResponseType.REJECT:
+            self.schedule["classes"] = [
+                c for c in self.schedule.get("classes", []) if c.get("id") != lesson.get("id")
+            ]
+            save_schedule(self.schedule)
+            self.lbl_status.set_text("Aula removida localmente — clique em 'Salvar & Sincronizar' para atualizar o Android.")
+            self.render_body()
+        dlg.destroy()
+
+    def sync_now(self):
+        if self.syncing:
+            return
+        save_schedule(self.schedule)
+        if not PUBLICAR_SH.exists():
+            self.lbl_status.set_text(f"Salvo em {active_json_path()} (publicar.sh não encontrado).")
+            return
+
+        self.syncing = True
+        self.btn_sync.set_label("⏳ Sincronizando...")
+        self.btn_sync.set_sensitive(False)
+        self.lbl_status.set_text("Enviando horarios.json para leomir.com.br/horarios/ ...")
+
+        def worker():
+            try:
+                proc = subprocess.run(
+                    ["bash", str(PUBLICAR_SH)],
+                    cwd=str(SITE_DIR),
+                    input="\n",
+                    text=True,
+                    capture_output=True,
+                    timeout=180,
+                )
+                ok = proc.returncode == 0
+                msg = (
+                    "✅ Sincronizado em leomir.com.br/horarios! Seu Android atualizará automaticamente."
+                    if ok
+                    else f"⚠️ Salvo localmente, mas deploy retornou código {proc.returncode}."
+                )
+            except Exception as e:
+                msg = f"⚠️ Salvo localmente. Erro ao publicar: {e}"
+            GLib.idle_add(self._sync_done, msg)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _sync_done(self, msg: str):
+        self.syncing = False
+        self.btn_sync.set_label("☁ Salvar & Sincronizar")
+        self.btn_sync.set_sensitive(True)
+        self.lbl_status.set_text(msg)
+        return False
+
+    def on_tick(self):
+        self.check_alerts()
+        self.render_body()
+        return True
+
+    def check_alerts(self):
+        if not self.alerts_enabled:
+            return
+        now = datetime.datetime.now()
+        iso_day = now.isoweekday()
+        if iso_day > 5:
+            return
+        now_min = now.hour * 60 + now.minute
+        alert_before = int(self.schedule.get("alertMinutesBefore", 5))
+        today_key = now.strftime("%Y-%m-%d")
+
+        for c in self.schedule.get("classes", []):
+            if c.get("day") != iso_day or c.get("isBreak"):
+                continue
+            start_min = to_minutes(c.get("start", ""))
+            if now_min == start_min - alert_before:
+                key = f"{today_key}:{c.get('id')}"
+                if key not in self.notified_keys:
+                    self.notified_keys.add(key)
+                    play_beep()
+                    sub = c.get("subtitle", "")
+                    body = f"{sub + ' • ' if sub else ''}{c.get('start')} – {c.get('end')}"
+                    n = Notify.Notification.new(
+                        f"Aula em {alert_before} min • {c.get('title')}",
+                        body,
+                        "horarios-leomir",
+                    )
+                    n.show()
+
+    def render_body(self):
+        for child in self.body.get_children():
+            self.body.remove(child)
+
+        now = datetime.datetime.now()
+        iso_day = now.isoweekday()  # 1=Seg .. 7=Dom
+        now_min = now.hour * 60 + now.minute
+        day_names = {1: "Segunda", 2: "Terça", 3: "Quarta", 4: "Quinta", 5: "Sexta", 6: "Sábado", 7: "Domingo"}
+        self.lbl_clock.set_text(f"{day_names[iso_day]}, {now.strftime('%d/%m')} • {now.strftime('%H:%M')}")
+
+        today_classes = sorted(
+            [c for c in self.schedule.get("classes", []) if c.get("day") == iso_day],
+            key=lambda x: to_minutes(x.get("start", "")),
+        )
+        current = next((c for c in today_classes if to_minutes(c["start"]) <= now_min < to_minutes(c["end"])), None)
+        nxt = next((c for c in today_classes if to_minutes(c["start"]) > now_min), None)
+
+        # Hero row (Agora + Próxima)
+        hero = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL if self.widget_mode else Gtk.Orientation.HORIZONTAL,
+            spacing=10,
+        )
+        hero.set_homogeneous(not self.widget_mode)
+
+        hero.pack_start(self._hero_card("AGORA", current, now_min, is_now=True), True, True, 0)
+        hero.pack_start(self._hero_card("PRÓXIMA AULA", nxt, now_min, is_now=False), True, True, 0)
+        self.body.pack_start(hero, False, False, 0)
+
+        if self.widget_mode:
+            # Resizable desktop widget mode: today's schedule (side-by-side when wide, stacked when narrow)
+            disp_day = iso_day if iso_day <= 5 else 1
+            col = self._day_column(
+                disp_day, day_names[disp_day], disp_day == iso_day, now_min,
+                compact=True, side_by_side=self._last_w_wide,
+            )
+            self.body.pack_start(col, True, True, 0)
+        else:
+            # Full week 5-column colorful grid
+            week = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            week.set_homogeneous(True)
+            for d_id, d_name, _ in DAYS:
+                col = self._day_column(d_id, d_name, d_id == iso_day, now_min, compact=False)
+                week.pack_start(col, True, True, 0)
+            self.body.pack_start(week, True, True, 0)
+
+        self.body.show_all()
+
+    def _hero_card(self, label, lesson, now_min, is_now):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        box.get_style_context().add_class("card")
+
+        if is_now and lesson:
+            cid = f"hero_{uuid.uuid4().hex[:6]}"
+            box.set_name(cid)
+            p = Gtk.CssProvider()
+            p.load_from_data(f"#{cid} {{ background-color: {lesson.get('color', '#2563EB')}; border-radius: 16px; padding: 12px 14px; }}".encode())
+            box.get_style_context().add_provider(p, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+        lbl = Gtk.Label(label=label, xalign=0)
+        lbl.get_style_context().add_class("hero-label")
+        box.pack_start(lbl, False, False, 0)
+
+        if lesson:
+            sub = f" • {lesson['subtitle']}" if lesson.get("subtitle") else ""
+            title = Gtk.Label(label=f"{lesson['title']}{sub}", xalign=0)
+            title.get_style_context().add_class("hero-title")
+            box.pack_start(title, False, False, 0)
+
+            if is_now:
+                rem = max(1, to_minutes(lesson["end"]) - now_min)
+                meta_txt = f"{lesson['start']} – {lesson['end']} • faltam {rem} min"
+            else:
+                diff = to_minutes(lesson["start"]) - now_min
+                wait = f"{diff // 60}h{diff % 60:02d}" if diff >= 60 else f"{diff} min"
+                meta_txt = f"{lesson['start']} – {lesson['end']} • começa em {wait}"
+            meta = Gtk.Label(label=meta_txt, xalign=0)
+            meta.get_style_context().add_class("hero-meta")
+            box.pack_start(meta, False, False, 0)
+        else:
+            title = Gtk.Label(label="Livre" if is_now else "Dia concluído ✨", xalign=0)
+            title.get_style_context().add_class("hero-title")
+            box.pack_start(title, False, False, 0)
+            meta = Gtk.Label(label="Sem aula neste momento" if is_now else "Sem mais aulas hoje", xalign=0)
+            meta.get_style_context().add_class("hero-meta")
+            box.pack_start(meta, False, False, 0)
+
+        return box
+
+    def _day_column(self, day_id, day_name, is_today, now_min, compact, side_by_side=False):
+        col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        col.get_style_context().add_class("card-today" if is_today else "card")
+
+        hdr = Gtk.Label(label=f"{day_name.upper()}" + (" • HOJE" if is_today else ""), xalign=0)
+        hdr.get_style_context().add_class("day-today" if is_today else "day-title")
+        col.pack_start(hdr, False, False, 2)
+
+        day_items = sorted(
+            [c for c in self.schedule.get("classes", []) if c.get("day") == day_id],
+            key=lambda x: to_minutes(x.get("start", "")),
+        )
+        shifts_container = None
+        if side_by_side:
+            shifts_container = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            shifts_container.set_homogeneous(True)
+
+        for shift_key, shift_name in (("manha", "MANHÃ"), ("tarde", "TARDE")):
+            target = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6) if side_by_side else col
+            items = [c for c in day_items if c.get("shift") == shift_key]
+            school = next((c.get("school", "") for c in items if c.get("school")), "")
+            school_label = "Amado" if school == "amado" else ("Belarmino" if school == "belarmino" else "")
+            srow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            slbl_txt = f"{shift_name} • {school_label}" if school_label else shift_name
+            slbl = Gtk.Label(label=slbl_txt, xalign=0)
+            slbl.get_style_context().add_class("shift-lbl")
+            srow.pack_start(slbl, True, True, 0)
+
+            if school in ("amado", "belarmino"):
+                fname = "logo_amado.jpg" if school == "amado" else "logo_belarmino.png"
+                lp = Path("/usr/share/horarios-leomir") / fname
+                if not lp.exists():
+                    lp = SITE_DIR / "horarios" / fname
+                if lp.exists():
+                    try:
+                        pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(lp), -1, 18, True)
+                        img = Gtk.Image.new_from_pixbuf(pb)
+                        srow.pack_end(img, False, False, 0)
+                    except Exception:
+                        pass
+            target.pack_start(srow, False, False, 0)
+
+            if not items:
+                empty = Gtk.Label(label="Turno livre ✨")
+                empty.get_style_context().add_class("free-box")
+                target.pack_start(empty, False, False, 0)
+            else:
+                for c in items:
+                    s, e = to_minutes(c["start"]), to_minutes(c["end"])
+                    active = is_today and s <= now_min < e
+                    past = is_today and now_min >= e
+                    btn = make_lesson_button(
+                        c, active, past, compact,
+                        None if compact else self.edit_lesson,
+                    )
+                    fill_shift = (len(items) == 1) and ((e - s) >= 180)
+                    target.pack_start(btn, fill_shift, fill_shift, 0)
+            if side_by_side:
+                shifts_container.pack_start(target, True, True, 0)
+
+        if side_by_side:
+            col.pack_start(shifts_container, True, True, 0)
+        return col
+
+
+def main():
+    start_widget = ("--widget" in sys.argv)
+    win = HorariosWindow(start_widget=start_widget)
+    Gtk.main()
+
+
+if __name__ == "__main__":
+    main()
